@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+.pytest_cache/
+.mypy_cache/
+
+# Generated project data
+data/*
+outputs/*
+
+# Keep empty folders
+!data/.gitkeep
+!outputs/.gitkeep
+
+# CCTV videos
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# YOLO model
+yolo11n.pt
+
+# Environment variables
+.env
+.env.*
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -18,12 +18,13 @@ class EventEngine:
         self.active_crowds: dict[str, dict] = {}
         self.max_people = 0
 
-    def _add(self, event_type: str, start: float, end: float, object_id=None, roi="", confidence=0.0,
+    def _add(self, event_type: str, start: float, end: float, object_id=None, object_class=None, roi="", confidence=0.0,
              maximum_people=None) -> None:
         self._sequence += 1
+        cls_name = object_class if object_class is not None else ("person" if object_id is not None else "people")
         event = {"event_id": f"E{self._sequence:03d}", "event_type": event_type,
                  "start_time": format_timestamp(start), "end_time": format_timestamp(end),
-                 "object_id": object_id, "object_class": "person" if object_id is not None else "people",
+                 "object_id": object_id, "object_class": cls_name,
                  "roi": roi, "duration_seconds": round(max(0, end - start), 2),
                  "confidence": round(confidence, 2)}
         if maximum_people is not None:
@@ -36,15 +37,15 @@ class EventEngine:
         for roi in entered:
             track.roi_entered_at[roi] = timestamp
             self._add("restricted_entry" if roi == "Restricted_Area" else "entry", timestamp, timestamp,
-                      track.track_id, roi, track.confidence)
+                      track.track_id, object_class=track.label, roi=roi, confidence=track.confidence)
         for roi in left:
             started = track.roi_entered_at.pop(roi, timestamp)
-            self._add("exit", timestamp, timestamp, track.track_id, roi, track.confidence)
+            self._add("exit", started, timestamp, track.track_id, object_class=track.label, roi=roi, confidence=track.confidence)
             track.loiter_reported.discard(roi)
         for roi in current_rois:
             start = track.roi_entered_at.get(roi, timestamp)
             if timestamp - start >= self.loiter_seconds and roi not in track.loiter_reported:
-                self._add("loitering", start, timestamp, track.track_id, roi, track.confidence)
+                self._add("loitering", start, timestamp, track.track_id, object_class=track.label, roi=roi, confidence=track.confidence)
                 track.loiter_reported.add(roi)
         track.roi_membership = current_rois
 

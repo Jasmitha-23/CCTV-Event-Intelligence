@@ -108,20 +108,33 @@ def process_video(
                 # Active keyframe: Run YOLO inference and tracking
                 displayed_detections = model.detect_and_track(frame)
                 counts = {name: 0 for name in rois}
+                active_rois_this_frame: set[str] = set()
                 for d in displayed_detections:
                     if d.class_id != PERSON_CLASS:
                         continue
                     persons.add(d.track_id)
                     x1, y1, x2, y2 = d.bbox
-                    centroid = ((x1 + x2) // 2, (y1 + y2) // 2)
-                    state = registry.update(d.track_id, d.label, timestamp, centroid, d.confidence)
-                    memberships = {name for name, polygon in rois.items() if _inside(centroid, polygon)}
+                    # Use the foot point (bottom-centre of bbox) instead of the
+                    # centroid.  For a standing person this is the ground-contact
+                    # point, which is the correct reference for ROI membership.
+                    foot_pt = ((x1 + x2) // 2, y2)
+                    state = registry.update(d.track_id, d.label, timestamp, foot_pt, d.confidence)
+                    memberships = {
+                        name for name, polygon in rois.items() if _inside(foot_pt, polygon)
+                    }
                     for name in memberships:
                         counts[name] += 1
-                    engine.update_person(state, timestamp, memberships)
+                        active_rois_this_frame.add(name)
+                    # Suppress false entry events for objects already inside a
+                    # region on their very first detection frame.  We initialise
+                    # roi_membership silently so the engine sees no transition.
+                    if len(state.trajectory) == 1:
+                        state.roi_membership = set(memberships)
+                    else:
+                        engine.update_person(state, timestamp, memberships)
                 engine.update_crowds(counts, timestamp)
 
-                # Capture active keyframe downstream for semantic vector search
+                # Capture keyframe for semantic vector search
                 if (timestamp - last_keyframe_time >= min_keyframe_interval) or len(keyframes) == 0:
                     kf_filename = f"keyframe_{len(keyframes):05d}.jpg"
                     kf_path = keyframes_dir / kf_filename
@@ -135,6 +148,10 @@ def process_video(
                         "motion_ratio": round(motion_ratio, 4),
                         "detections": len(displayed_detections),
                         "labels": list({d.label for d in displayed_detections}),
+                        # active_rois lists every ROI that contained at least one
+                        # detection in this frame — used by the YOLO metadata filter
+                        # in search_keyframes() to reject unrelated queries.
+                        "active_rois": list(active_rois_this_frame),
                     })
                     last_keyframe_time = timestamp
             else:

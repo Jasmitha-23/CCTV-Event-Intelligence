@@ -1,119 +1,69 @@
 # SENTINEL
-### CCTV Event Summarization & Temporal Intelligence
 
-> **Make every frame mean something.**
+SENTINEL analyzes CCTV footage in temporary sessions. The workflow is **upload → configure per-video regions → analyze → review events/search → end session**. The React application is the supported video workflow; the legacy Streamlit uploader is disabled.
 
-SENTINEL is an intelligent surveillance analytics platform that transforms continuous CCTV footage into a **structured, queryable timeline of evidence-linked events and keyframes**.
+## Privacy and session lifecycle
 
-Instead of manually reviewing hours of repetitive video, SENTINEL combines motion-guided compute filtering, persistent YOLO11 tracking, spatial ground-contact reasoning, temporal state machine event extraction, and a **hybrid CLIP + FAISS + YOLO metadata semantic search engine**.
+The FastAPI backend creates one isolated directory per opaque session ID under the operating system temporary directory, or `SENTINEL_TEMP_DIR` when configured. Original video, preview frame, annotated video, event exports, keyframes, embeddings and vector index are written only under that directory. Job/session metadata is held in process memory and is not written to the old `sentinel_jobs.json`. The backend removes resources on an explicit session deletion, failed upload/analysis, TTL expiry (periodic janitor), and normal shutdown. Sessions expire after `SENTINEL_SESSION_TTL` seconds (default 3600). A crash can leave files behind until a later startup stale-directory sweep; cleanup is best effort. Filesystem deletion does not guarantee secure erasure from SSD wear-leveling, OS caches, backups, swap, or forensic recovery. Use an encrypted, access-controlled temp volume and short TTL for sensitive deployments.
 
----
+Session IDs are bearer capabilities: anyone who obtains one can access that active session. Do not expose them in public logs or share them. Run behind HTTPS and add deployment authentication/rate limiting before exposing the API beyond localhost. The included CORS configuration is development-oriented.
 
-## 🏛️ System Architecture
+## Dynamic ROI and event support
 
-```text
-Uploaded Surveillance Video
-       │
-       ▼
-[MotionFilter (MOG2 / Frame-Diff)] ──(Static frame: bypass)──► Direct Pass
-       │ (Active motion)
-       ▼
-[YOLO11 Detection + ByteTrack]
-       │
-       ▼
-[Foot-Point Spatial ROI Analysis] ──► Suppress start-frame false entries
-       │
-       ▼
-[Temporal Event Engine] ──► Entry, Exit, Loitering, Restricted Area, Crowding
-       │
-       ├─────────────────────────────────┬───────────────────────────────┐
-       ▼                                 ▼                               ▼
-[Keyframe Extraction]          [Annotated Video]             [Evidence Exports]
-       │                          (.mp4 stream)                (JSON / CSV)
-       ▼
-[CLIP ViT-B-32 + FAISS Inner Product Index]
-       │
-       ▼
-[Hybrid Retrieval Engine]
-  • Natural Language Query Decomposition (Object / Zone / Activity)
-  • YOLO Class & Active ROI Metadata Pre-filtering
-  • Temporal Event Correlation Window (±5s)
-  • Cosine Similarity Threshold Rejection (>0.22)
-  • Temporal Cluster Deduplication (2.0s window)
-       │
-       ▼
-[Streamlit Responsive Dashboard & Video Jump-to-Evidence]
+The backend extracts the first decodable frame. The frontend editor draws normalized polygon coordinates in the 0..1 range on that frame; the backend validates unique names, categories, point count, coordinate bounds, and non-zero area, then scales coordinates to each decoded processing frame. A new upload always creates a new session with no ROI configuration. ROI is immutable after analysis starts.
+
+Supported rules use tracked object foot points and track membership transitions: restricted-zone entry, entrance-zone entry, exit-zone arrival, generic entry/leave, loitering for loitering ROIs, and crowd threshold events for crowd ROIs. Detection is limited to the configured person/vehicle detector classes and tracker quality. The system does not infer authorization or identity. The editor supports polygon and rectangle drawing, region redraw, 1% translation controls, scaling about the center, colors, names, categories, thresholds, enabled state, and deletion. Individual vertex dragging is not implemented.
+
+## Setup (Windows PowerShell)
+
+From the repository root:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
----
+In a second PowerShell window:
 
-## 🚀 Key Technical Features & Upgrades
-
-### 1. Hybrid Semantic Search & Zero False-Positive Retrieval
-- **Dual Query Decomposition**: Queries such as *"person entering restricted area"* are automatically split into structured filters (YOLO label: `person`, ROI: `Restricted_Area`, Activity: `entry`) and unstructured visual embeddings.
-- **Threshold Rejection**: Prevents CLIP from hallucinating matches for absent objects. Unrelated queries return an explicit `NO MATCH` status rather than returning arbitrary top-K frames.
-- **Unit Vector Inner Product (FAISS IndexFlatIP)**: Avoids double-normalization errors.
-- **Temporal Deduplication**: Automatically deduplicates near-identical frames captured within a 2.0-second cluster, keeping only the highest-scoring keyframe.
-
-### 2. High-Accuracy Ground-Contact ROI Reasoning
-- **Foot-Point Detection**: Instead of bounding box centroids (which place coordinates in the upper torso), ROI membership calculates the bottom-center coordinate `((x1 + x2) // 2, y2)`. This accurately determines true floor/ground contact.
-- **Start-Frame Boundary Suppression**: Tracks already positioned inside an ROI on video start are silently initialized without firing false entry or restricted area breach alerts.
-
-### 3. Motion-Guided Inference Filtering
-- Background subtraction (MOG2) identifies moving regions prior to YOLO execution, bypassing static, idle frames and saving significant compute.
-
-### 4. Smooth, Responsive UI
-- **Instant Keyboard Submit**: Form-wrapped search input allows hitting `Enter` to search instantly.
-- **Quick-Query Chips**: One-click pills for frequent security checks (Person Entering, Restricted Area, Loitering, Crowds, Vehicles).
-- **Synchronized Video Jump**: Clicking `▶ Jump to 00:15` jumps the embedded HTML5 video player to the exact second of the event.
-- **Responsive Layout**: Designed with custom CSS, glassmorphism, responsive grid breakpoints, and Google Fonts (`Outfit`, `Space Grotesk`, `DM Mono`).
-
----
-
-## 🎯 Calibrating the Semantic Search Threshold
-
-In `config.py`, the default similarity threshold is configured as:
-```python
-SEARCH_SIMILARITY_THRESHOLD = 0.22
+```powershell
+cd .\frontend
+npm ci
+npm run dev
 ```
 
-### Empirical Calibration Guidance:
-For `clip-ViT-B-32`:
-- **Genuinely matching content** (e.g. "person in red jacket" on a frame depicting a red jacket) typically yields cosine similarities between **0.24 and 0.38**.
-- **Unrelated or absent content** (e.g. "car" or "spaceship" on an indoor corridor) typically yields cosine similarities between **0.10 and 0.20**.
-- **Adjusting the Cutoff**: You can adjust this threshold dynamically using the sidebar slider in the web dashboard or by editing `config.py`.
+Open `http://localhost:5173`; API docs are at `http://127.0.0.1:8000/api/docs`.
 
----
+Set `SENTINEL_TEMP_DIR` to a private temporary volume and `SENTINEL_SESSION_TTL` to the retention window in seconds in the PowerShell process environment before starting uvicorn (the `.env.example` is a template; this backend does not auto-load `.env`). For example, `$env:SENTINEL_TEMP_DIR = Join-Path $env:TEMP 'sentinel-private'` and `$env:SENTINEL_SESSION_TTL = '1800'`. The detector model and Python dependencies must already be available locally; CLIP/FAISS indexing depends on installed packages and can be resource-intensive.
 
-## 🧪 Running the Unit Test Suite
+## Session API
 
-The project includes an offline unit test suite covering 14 retrieval and parsing scenarios (mocking model weights for instantaneous execution):
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/sessions` | Create an ephemeral session |
+| POST | `/api/sessions/{id}/upload` | Upload and validate a video |
+| GET | `/api/sessions/{id}/metadata` | Session metadata and expiry |
+| GET | `/api/sessions/{id}/reference-frame` | Temporary ROI background frame |
+| POST | `/api/sessions/{id}/roi/validate` | Validate proposed ROIs |
+| PUT/GET | `/api/sessions/{id}/roi` | Save/read this video's ROI configuration |
+| POST | `/api/analyses` | Start analysis; `video_id` is the session ID |
+| GET | `/api/analyses/{id}/status` | Processing status |
+| GET | `/api/analyses/{id}/events` | Session events |
+| POST | `/api/analyses/{id}/search` | Session-scoped semantic search |
+| GET | `/api/sessions/{id}/video/original` | Range-capable original video stream |
+| GET | `/api/analyses/{id}/video` | Range-capable annotated video stream |
+| DELETE | `/api/sessions/{id}` | End session; during processing reports cleanup pending |
 
-```bash
-python -m unittest tests/test_search.py
+Legacy `/api/videos/upload` now returns `410 Gone`; permanent upload/history is disabled. The existing analysis export routes remain session-lifetime-only.
+
+## Checks
+
+```powershell
+python -m unittest tests.test_search -v
+python -m compileall -q backend video_processor.py event_engine.py detector.py
+cd .\frontend; npm run build
 ```
 
-Expected output:
-```text
-..............
-----------------------------------------------------------------------
-Ran 14 tests in 0.134s
-
-OK
-```
-
----
-
-## 💻 Running the Application
-
-### 1. Direct Python Execution:
-```bash
-python -m streamlit run app.py
-```
-
-### 2. Streamlit CLI (if permitted on your system):
-```bash
-streamlit run app.py
-```
-
-Open your browser to `http://localhost:8501` to access the dashboard.
+Automated checks do not establish real-footage detection accuracy. This checkout did not include a designated validation set, so performance, cross-camera ROI event correctness, CPU/GPU behavior, CLIP relevance calibration, and full playback/cleanup acceptance scenarios still require representative local CCTV clips and manual verification.

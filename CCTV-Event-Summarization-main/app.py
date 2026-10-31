@@ -441,11 +441,8 @@ with st.sidebar:
 # ── Section 01: Source Video Upload ───────────────────────────────────────────
 st.markdown("<div class='section-label'>01 / Footage ingestion</div><h2 class='section-title'>Upload surveillance footage</h2>", unsafe_allow_html=True)
 
-upload = st.file_uploader(
-    "Select an MP4, AVI, MOV, or MKV video file",
-    type=["mp4", "avi", "mov", "mkv"],
-    label_visibility="visible",
-)
+st.info("Video processing is available through the temporary-session backend in the React application. The legacy Streamlit uploader is disabled because it wrote uploaded footage to persistent project storage.")
+upload = None
 
 if upload:
     source = DATA_DIR / f"upload_{int(time.time())}_{upload.name}"

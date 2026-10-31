@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import tempfile
+from pathlib import Path
 
 import cv2
 import numpy as np
 
-from config import OUTPUT_DIR, TARGET_CLASSES
+from config import TARGET_CLASSES
 
 
 @dataclass
@@ -77,7 +79,7 @@ class YOLOTracker:
     def __init__(self, confidence: float, tracker: str = "bytetrack.yaml") -> None:
         # Keep Ultralytics settings/cache inside the project, which also avoids
         # failures on Windows profiles where AppData/Roaming is locked down.
-        runtime_dir = OUTPUT_DIR / ".ultralytics"
+        runtime_dir = Path(os.environ.get("SENTINEL_TEMP_DIR") or tempfile.gettempdir()) / "sentinel-runtime" / ".ultralytics"
         runtime_dir.mkdir(parents=True, exist_ok=True)
         os.environ.setdefault("YOLO_CONFIG_DIR", str(runtime_dir))
         try:

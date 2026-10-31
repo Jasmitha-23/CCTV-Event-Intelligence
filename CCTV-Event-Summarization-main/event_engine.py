@@ -10,9 +10,10 @@ from utils import format_timestamp
 
 
 class EventEngine:
-    def __init__(self, loiter_seconds: float, crowd_threshold: int) -> None:
+    def __init__(self, loiter_seconds: float, crowd_threshold: int, roi_rules: dict[str, dict] | None = None) -> None:
         self.loiter_seconds = loiter_seconds
         self.crowd_threshold = crowd_threshold
+        self.roi_rules = roi_rules or {}
         self.events: list[dict] = []
         self._sequence = 0
         self.active_crowds: dict[str, dict] = {}
@@ -36,15 +37,22 @@ class EventEngine:
         left = track.roi_membership - current_rois
         for roi in entered:
             track.roi_entered_at[roi] = timestamp
-            self._add("restricted_entry" if roi == "Restricted_Area" else "entry", timestamp, timestamp,
+            category = self.roi_rules.get(roi, {}).get("category", "general")
+            if category in {"restricted", "entrance", "exit"}:
+                event_type = {"restricted": "restricted_entry", "entrance": "entry", "exit": "exit"}[category]
+            else:
+                event_type = "entry"
+            self._add(event_type, timestamp, timestamp,
                       track.track_id, object_class=track.label, roi=roi, confidence=track.confidence)
         for roi in left:
             started = track.roi_entered_at.pop(roi, timestamp)
-            self._add("exit", started, timestamp, track.track_id, object_class=track.label, roi=roi, confidence=track.confidence)
+            if self.roi_rules.get(roi, {}).get("category") != "exit":
+                self._add("exit", started, timestamp, track.track_id, object_class=track.label, roi=roi, confidence=track.confidence)
             track.loiter_reported.discard(roi)
         for roi in current_rois:
             start = track.roi_entered_at.get(roi, timestamp)
-            if timestamp - start >= self.loiter_seconds and roi not in track.loiter_reported:
+            threshold = float(self.roi_rules.get(roi, {}).get("loiter_seconds", self.loiter_seconds))
+            if self.roi_rules.get(roi, {}).get("category") == "loitering" and timestamp - start >= threshold and roi not in track.loiter_reported:
                 self._add("loitering", start, timestamp, track.track_id, object_class=track.label, roi=roi, confidence=track.confidence)
                 track.loiter_reported.add(roi)
         track.roi_membership = current_rois
@@ -53,7 +61,8 @@ class EventEngine:
         for roi, count in roi_counts.items():
             self.max_people = max(self.max_people, count)
             active = self.active_crowds.get(roi)
-            if count >= self.crowd_threshold:
+            threshold = int(self.roi_rules.get(roi, {}).get("crowd_threshold", self.crowd_threshold))
+            if self.roi_rules.get(roi, {}).get("category") == "crowd" and count >= threshold:
                 if active is None:
                     self.active_crowds[roi] = {"start": timestamp, "max": count}
                 else:

@@ -120,10 +120,15 @@ def _run_analysis(analysis_id: str, video_path: str, output_dir: str, config: di
             "traceback": tb,
             "completed_at": now_iso,
         })
-        from backend.sessions import get, delete
+        from backend.sessions import get, delete, clear_failed_resources
         session = get(analysis_id)
-        if session:
+        with _progress_lock:
+            was_cancelled = analysis_id in _cancelled
+        if was_cancelled:
             delete(analysis_id)
+            storage.delete_job(analysis_id)
+        elif session:
+            clear_failed_resources(analysis_id)
         with _progress_lock:
             _progress_cache.pop(analysis_id, None)
             _cancelled.discard(analysis_id)

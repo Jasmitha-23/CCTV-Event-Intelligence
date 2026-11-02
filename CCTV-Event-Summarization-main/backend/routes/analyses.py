@@ -85,7 +85,7 @@ async def get_dashboard_overview():
                     "id": f"alert-{len(active_alerts)+1}",
                     "title": "Restricted Zone Intrusion",
                     "zone": e.get("roi", "Restricted_Area").replace("_", " "),
-                    "time": e.get("start_time", "00:00:00"),
+                    "time": e.get("start_time") or "",
                     "severity": "CRITICAL",
                     "object_id": e.get("object_id"),
                     "confidence": e.get("confidence", 0.0),
@@ -96,7 +96,7 @@ async def get_dashboard_overview():
                     "id": f"alert-{len(active_alerts)+1}",
                     "title": "Loitering Alert",
                     "zone": e.get("roi", "Main_Area").replace("_", " "),
-                    "time": e.get("start_time", "00:00:00"),
+                    "time": e.get("start_time") or "",
                     "severity": "WARNING",
                     "object_id": e.get("object_id"),
                     "confidence": e.get("confidence", 0.0),
@@ -107,7 +107,7 @@ async def get_dashboard_overview():
                     "id": f"alert-{len(active_alerts)+1}",
                     "title": "High Occupancy / Crowding",
                     "zone": e.get("roi", "Main_Area").replace("_", " "),
-                    "time": e.get("start_time", "00:00:00"),
+                    "time": e.get("start_time") or "",
                     "severity": "WARNING",
                     "count": e.get("maximum_people", 5),
                 })
@@ -324,7 +324,7 @@ async def get_analytics(analysis_id: str):
         if r:
             roi_dist[r] += 1
 
-        ts = e.get("start_time", "00:00:00")
+        ts = e.get("start_time") or ""
         parts = ts.split(":")
         if len(parts) >= 2:
             time_buckets[f"{parts[0]}:{parts[1]}"] += 1

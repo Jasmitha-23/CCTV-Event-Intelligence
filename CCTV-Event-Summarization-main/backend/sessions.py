@@ -32,6 +32,17 @@ def _root() -> str:
 
 
 def get(sid: str) -> dict | None:
+    expired_processing = False
+    with _lock:
+        record = _sessions.get(sid)
+        if not record:
+            return None
+        if record["expires"] <= time.time():
+            expired_processing = record.get("status") == "processing"
+    if expired_processing:
+        from backend.services.analysis_service import cancel_analysis
+        cancel_analysis(sid)
+        return None
     with _lock:
         record = _sessions.get(sid)
         if not record:
@@ -56,15 +67,41 @@ def delete(sid: str) -> bool:
         return False
     with _lock:
         _sessions.pop(sid, None)
+    from backend import storage
+    storage.delete_job(sid)
     return not record["path"].exists()
+
+
+def clear_failed_resources(sid: str) -> bool:
+    """Remove failed analysis artifacts but keep its error status queryable until TTL."""
+    with _lock:
+        record = _sessions.get(sid)
+    if not record:
+        return False
+    try:
+        shutil.rmtree(record["path"])
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    with _lock:
+        current = _sessions.get(sid)
+        if current is not record:
+            return False
+        record.update(status="failed", original=None, metadata=None, roi=None)
+    return True
 
 
 def cleanup_expired() -> None:
     now = time.time()
     with _lock:
-        expired = [sid for sid, item in _sessions.items() if item["expires"] <= now]
-    for sid in expired:
-        delete(sid)
+        expired = [(sid, item.get("status")) for sid, item in _sessions.items() if item["expires"] <= now]
+    for sid, status in expired:
+        if status == "processing":
+            from backend.services.analysis_service import cancel_analysis
+            cancel_analysis(sid)
+        else:
+            delete(sid)
 
 
 def cleanup_all() -> None:

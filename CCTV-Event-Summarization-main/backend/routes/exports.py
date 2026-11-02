@@ -2,7 +2,6 @@
 from __future__ import annotations
 import sys
 from pathlib import Path
-import os
 import mimetypes
 
 from fastapi import APIRouter, HTTPException, Request
@@ -17,6 +16,54 @@ from backend import storage
 router = APIRouter()
 
 
+def _stream_file(path: Path, request: Request, media_type: str):
+    """Serve a single byte range for HTML5 media seeking."""
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Video file is unavailable.")
+    size = path.stat().st_size
+    range_header = request.headers.get("range")
+    if not range_header:
+        return FileResponse(path, media_type=media_type, headers={"Accept-Ranges": "bytes"})
+
+    try:
+        unit, value = range_header.split("=", 1)
+        if unit.strip() != "bytes" or "," in value:
+            raise ValueError
+        first, last = value.strip().split("-", 1)
+        if first:
+            start = int(first)
+            end = min(int(last), size - 1) if last else size - 1
+        else:
+            suffix_length = int(last)
+            if suffix_length <= 0:
+                raise ValueError
+            start, end = max(0, size - suffix_length), size - 1
+        if start < 0 or end < start or start >= size:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=416, detail="Invalid byte range.", headers={"Content-Range": f"bytes */{size}"})
+
+    length = end - start + 1
+
+    def chunks():
+        with path.open("rb") as media:
+            media.seek(start)
+            remaining = length
+            while remaining:
+                block = media.read(min(512 * 1024, remaining))
+                if not block:
+                    break
+                remaining -= len(block)
+                yield block
+
+    return StreamingResponse(chunks(), status_code=206, headers={
+        "Content-Range": f"bytes {start}-{end}/{size}",
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(length),
+        "Content-Type": media_type,
+    })
+
+
 @router.get("/sessions/{session_id}/video/original")
 async def stream_original_video(session_id: str, request: Request):
     from backend.sessions import get
@@ -24,28 +71,7 @@ async def stream_original_video(session_id: str, request: Request):
     if not session or not session.get("original"):
         raise HTTPException(404, "Session video not found or expired.")
     p = Path(session["original"])
-    media_type = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-    size = p.stat().st_size
-    header = request.headers.get("range")
-    if not header:
-        return FileResponse(p, media_type=media_type, headers={"Accept-Ranges":"bytes"})
-    try:
-        unit, ranges = header.split("=", 1)
-        start_s, end_s = ranges.split("-", 1)
-        if unit != "bytes" or not start_s: raise ValueError
-        start, end = int(start_s), min(int(end_s) if end_s else size - 1, size - 1)
-        if start < 0 or end < start or start >= size: raise ValueError
-    except ValueError:
-        raise HTTPException(416, "Invalid byte range.", headers={"Content-Range":f"bytes */{size}"})
-    length = end - start + 1
-    def chunks():
-        with p.open("rb") as f:
-            f.seek(start); remaining = length
-            while remaining:
-                block = f.read(min(512 * 1024, remaining))
-                if not block: break
-                remaining -= len(block); yield block
-    return StreamingResponse(chunks(), 206, headers={"Content-Range":f"bytes {start}-{end}/{size}", "Accept-Ranges":"bytes", "Content-Length":str(length), "Content-Type":media_type})
+    return _stream_file(p, request, mimetypes.guess_type(p.name)[0] or "application/octet-stream")
 
 
 def _get_completed_job(analysis_id: str) -> dict:
@@ -69,51 +95,13 @@ async def stream_annotated_video(analysis_id: str, request: Request):
     job = _get_completed_job(analysis_id)
     output_dir = Path(job.get("output_dir", ""))
     video_path = Path(job.get("result", {}).get("video_path") or (output_dir / "annotated_video.mp4"))
-
-    if not video_path.exists():
-        raise HTTPException(status_code=404, detail="Annotated video file not found on server.")
-
-    file_size = video_path.stat().st_size
-    range_header = request.headers.get("Range")
-
-    if range_header:
-        # Parse range header: "bytes=start-end"
-        try:
-            byte_range = range_header.replace("bytes=", "").split("-")
-            start = int(byte_range[0])
-            end = int(byte_range[1]) if byte_range[1] else file_size - 1
-            start = max(0, start)
-            end = min(file_size - 1, end)
-            content_length = end - start + 1
-
-            def iterfile():
-                with video_path.open("rb") as f:
-                    f.seek(start)
-                    bytes_left = content_length
-                    chunk_size = 1024 * 512  # 512KB chunks
-                    while bytes_left > 0:
-                        chunk = f.read(min(chunk_size, bytes_left))
-                        if not chunk:
-                            break
-                        bytes_left -= len(chunk)
-                        yield chunk
-
-            headers = {
-                "Content-Range": f"bytes {start}-{end}/{file_size}",
-                "Accept-Ranges": "bytes",
-                "Content-Length": str(content_length),
-                "Content-Type": "video/mp4",
-            }
-            return StreamingResponse(iterfile(), status_code=206, headers=headers)
-        except Exception:
-            pass
-
-    return FileResponse(
-        path=str(video_path),
-        media_type="video/mp4",
-        filename=f"sentinel_{analysis_id}_annotated.mp4",
-        headers={"Accept-Ranges": "bytes"},
-    )
+    session = __import__("backend.sessions", fromlist=["get"]).get(analysis_id)
+    session_root = Path(session["path"]).resolve()
+    try:
+        video_path.resolve().relative_to(session_root)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Annotated video is outside this session.")
+    return _stream_file(video_path, request, "video/mp4")
 
 
 @router.get("/analyses/{analysis_id}/export/json")

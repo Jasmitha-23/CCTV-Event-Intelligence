@@ -22,24 +22,31 @@ from utils import ensure_directories, format_timestamp, video_metadata, write_ev
 
 def _optimize_video_for_web(video_path: Path) -> Path:
     """Transcode video to web-standard H.264 with +faststart for instant HTML5 browser playback."""
-    try:
-        import imageio_ffmpeg
-        import subprocess
+    import imageio_ffmpeg
+    import subprocess
 
-        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-        h264_path = video_path.with_name(f"{video_path.stem}_h264{video_path.suffix}")
-        cmd = [
-            ffmpeg_exe, "-y", "-i", str(video_path),
-            "-c:v", "libx264", "-preset", "fast", "-crf", "23",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            str(h264_path)
-        ]
-        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
-        if res.returncode == 0 and h264_path.exists() and h264_path.stat().st_size > 0:
-            return h264_path
-    except Exception:
-        pass
-    return video_path
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    h264_path = video_path.with_name(f"{video_path.stem}_h264{video_path.suffix}")
+    cmd = [
+        ffmpeg_exe, "-y", "-i", str(video_path), "-map", "0:v:0", "-an",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(h264_path),
+    ]
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180)
+    except Exception as exc:
+        raise RuntimeError(f"Could not encode browser-compatible H.264 video: {exc}") from exc
+    if res.returncode != 0 or not h264_path.exists() or h264_path.stat().st_size == 0:
+        detail = res.stderr[-2000:] if res.stderr else "FFmpeg produced no output."
+        raise RuntimeError(f"H.264 video encoding failed: {detail}")
+
+    check = cv2.VideoCapture(str(h264_path))
+    valid = check.isOpened() and check.read()[0]
+    check.release()
+    if not valid:
+        h264_path.unlink(missing_ok=True)
+        raise RuntimeError("H.264 output was written but could not be decoded.")
+    return h264_path
 
 
 def _scaled_rois(width: int, height: int, roi_config: list[dict]) -> dict[str, np.ndarray]:
@@ -129,7 +136,8 @@ def process_video(
     keyframes_passed = 0
     keyframes_bypassed = 0
 
-    while True:
+    try:
+      while True:
         ok, frame = cap.read()
         if not ok:
             break
@@ -178,12 +186,13 @@ def process_video(
                     keyframes.append({
                         "keyframe_id": len(keyframes),
                         "frame_index": index,
-                        "timestamp": round(timestamp, 2),
+                        "timestamp": round(timestamp, 6),
                         "start_time": format_timestamp(timestamp),
                         "image_path": str(kf_path),
                         "motion_ratio": round(motion_ratio, 4),
                         "detections": len(displayed_detections),
                         "labels": list({d.label for d in displayed_detections}),
+                        "track_ids": sorted({int(d.track_id) for d in displayed_detections if d.track_id is not None}),
                         # active_rois lists every ROI that contained at least one
                         # detection in this frame — used by the YOLO metadata filter
                         # in search_keyframes() to reject unrelated queries.
@@ -202,9 +211,12 @@ def process_video(
                 0.07 + 0.83 * index / max(meta["frame_count"], 1),
                 f"Analysing frame {index:,} of {meta['frame_count']:,} · active keyframes: {keyframes_passed:,} (bypassed: {keyframes_bypassed:,})",
             )
+    finally:
+        cap.release()
+        writer.release()
 
-    cap.release()
-    writer.release()
+    if index == 0 or not out_path.exists() or out_path.stat().st_size == 0:
+        raise RuntimeError("Video processing produced no annotated frames.")
     report(0.90, "Optimizing annotated video for HTML5 browser streaming")
     web_video_path = _optimize_video_for_web(out_path)
     report(0.92, "Writing evidence-linked event log and annotated video")

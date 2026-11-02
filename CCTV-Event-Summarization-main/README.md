@@ -14,6 +14,10 @@ The backend extracts the first decodable frame. The frontend editor draws normal
 
 Supported rules use tracked object foot points and track membership transitions: restricted-zone entry, entrance-zone entry, exit-zone arrival, generic entry/leave, loitering for loitering ROIs, and crowd threshold events for crowd ROIs. Detection is limited to the configured person/vehicle detector classes and tracker quality. The system does not infer authorization or identity. The editor supports polygon and rectangle drawing, region redraw, 1% translation controls, scaling about the center, colors, names, categories, thresholds, enabled state, and deletion. Individual vertex dragging is not implemented.
 
+The analysis writes annotated frames to a temporary MP4, then requires FFmpeg (`imageio-ffmpeg`) to encode a browser-compatible H.264/yuv420p MP4 with fast-start metadata. Encoding or output validation failures mark analysis as failed and delete its temporary media while preserving the error status until session expiry. The annotated and original video endpoints support single HTTP byte ranges for browser seeking. Semantic keyframe results include their exact session ID and timestamp; selecting a result opens that session's annotated player and seeks after video metadata loads.
+
+The dashboard has no demonstration feeds or generated statistics. It lists only sessions and event data held by the current backend process. Refreshing the frontend does not restore a selected analysis; restarting the backend invalidates all sessions and their temporary media.
+
 ## Setup (Windows PowerShell)
 
 From the repository root:
@@ -22,7 +26,6 @@ From the repository root:
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-Copy-Item .env.example .env
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -36,7 +39,7 @@ npm run dev
 
 Open `http://localhost:5173`; API docs are at `http://127.0.0.1:8000/api/docs`.
 
-Set `SENTINEL_TEMP_DIR` to a private temporary volume and `SENTINEL_SESSION_TTL` to the retention window in seconds in the PowerShell process environment before starting uvicorn (the `.env.example` is a template; this backend does not auto-load `.env`). For example, `$env:SENTINEL_TEMP_DIR = Join-Path $env:TEMP 'sentinel-private'` and `$env:SENTINEL_SESSION_TTL = '1800'`. The detector model and Python dependencies must already be available locally; CLIP/FAISS indexing depends on installed packages and can be resource-intensive.
+Set `SENTINEL_TEMP_DIR` to a private temporary volume and `SENTINEL_SESSION_TTL` to the retention window in seconds in the PowerShell process environment before starting uvicorn (the `.env.example` is a template; this backend does not auto-load `.env`). For example, `$env:SENTINEL_TEMP_DIR = Join-Path $env:TEMP 'sentinel-private'` and `$env:SENTINEL_SESSION_TTL = '1800'`. The Vite development proxy uses `/api` by default, so no frontend `.env` file is needed for local setup. The YOLO weights file and CCTV footage are excluded from the repository; Ultralytics downloads `yolo11n.pt` automatically on the first analysis if it is not already cached, which requires internet access. CLIP/FAISS indexing can be resource-intensive.
 
 ## Session API
 

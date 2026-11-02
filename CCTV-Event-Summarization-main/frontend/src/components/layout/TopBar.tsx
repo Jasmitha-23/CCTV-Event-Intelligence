@@ -81,7 +81,7 @@ export const TopBar: React.FC<TopBarProps> = ({ criticalAlertCount = 0 }) => {
         ) : (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>NO ACTIVE BREACHES</span>
+            <span>NO ACTIVE ALERTS</span>
           </div>
         )}
 

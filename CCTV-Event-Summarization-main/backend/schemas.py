@@ -96,6 +96,7 @@ class SearchRequest(BaseModel):
 
 
 class KeyframeResult(BaseModel):
+    analysis_id: str
     keyframe_id: int
     frame_index: int
     timestamp: float
@@ -104,6 +105,8 @@ class KeyframeResult(BaseModel):
     score: float
     labels: list[str] = Field(default_factory=list)
     active_rois: list[str] = Field(default_factory=list)
+    track_ids: list[int] = Field(default_factory=list)
+    related_event_ids: list[str] = Field(default_factory=list)
 
 
 class SearchResponse(BaseModel):

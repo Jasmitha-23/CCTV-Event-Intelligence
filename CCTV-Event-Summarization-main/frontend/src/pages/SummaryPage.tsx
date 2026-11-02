@@ -22,22 +22,13 @@ export const SummaryPage: React.FC<SummaryPageProps> = ({ onSelectAnalysis }) =>
       setActiveId(id);
       onSelectAnalysis(id);
       loadSummary(id);
-    } else {
-      api.listAnalyses().then((list) => {
-        const completed = list.find((a) => a.status === 'completed');
-        if (completed) {
-          setActiveId(completed.analysis_id);
-          navigate(`/summary/${completed.analysis_id}`, { replace: true });
-        } else {
-          setLoading(false);
-        }
-      });
-    }
+    } else { setActiveId(''); setSummary(null); setLoading(false); }
   }, [id]);
 
   const loadSummary = async (analysisId: string) => {
     try {
       setLoading(true);
+      setSummary(null);
       const res = await api.getSummary(analysisId);
       setSummary(res);
     } catch (err) {

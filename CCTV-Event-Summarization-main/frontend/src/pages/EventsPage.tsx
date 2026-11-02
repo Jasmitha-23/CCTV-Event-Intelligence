@@ -33,22 +33,13 @@ export const EventsPage: React.FC<EventsPageProps> = ({ onSelectAnalysis }) => {
       setActiveId(id);
       onSelectAnalysis(id);
       loadEvents(id);
-    } else {
-      api.listAnalyses().then((list) => {
-        const completed = list.find((a) => a.status === 'completed');
-        if (completed) {
-          setActiveId(completed.analysis_id);
-          navigate(`/events/${completed.analysis_id}`, { replace: true });
-        } else {
-          setLoading(false);
-        }
-      });
-    }
+    } else { setActiveId(''); setEvents([]); setLoading(false); }
   }, [id]);
 
   const loadEvents = async (analysisId: string) => {
     try {
       setLoading(true);
+      setEvents([]);
       const data = await api.getEvents(analysisId);
       setEvents(data);
     } catch (err) {

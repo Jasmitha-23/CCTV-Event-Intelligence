@@ -81,6 +81,7 @@ export interface AnalysisListItem {
 }
 
 export interface KeyframeResult {
+  analysis_id: string;
   keyframe_id: number;
   frame_index: number;
   timestamp: number;
@@ -89,6 +90,8 @@ export interface KeyframeResult {
   score: number;
   labels: string[];
   active_rois: string[];
+  track_ids: number[];
+  related_event_ids: string[];
 }
 
 export interface SearchResponse {

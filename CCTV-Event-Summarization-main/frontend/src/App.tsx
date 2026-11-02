@@ -19,16 +19,13 @@ export const App: React.FC = () => {
   const [criticalAlertCount, setCriticalAlertCount] = useState<number>(0);
 
   useEffect(() => {
-    // Poll dashboard overview for alert counts and initial active analysis ID
+    // Poll alert counts only. Analysis selection is explicit and is not restored from history.
     const fetchOverview = async () => {
       try {
         const overview = await api.getDashboardOverview();
         const criticalCount = overview.active_alerts.filter((a) => a.severity === 'CRITICAL').length;
         setCriticalAlertCount(criticalCount);
 
-        if (!activeAnalysisId && overview.recent_sessions.length > 0) {
-          setActiveAnalysisId(overview.recent_sessions[0].analysis_id);
-        }
       } catch (err) {
         console.error('Error fetching system overview:', err);
       }
@@ -37,7 +34,7 @@ export const App: React.FC = () => {
     fetchOverview();
     const interval = setInterval(fetchOverview, 10000);
     return () => clearInterval(interval);
-  }, [activeAnalysisId]);
+  }, []);
 
   return (
     <BrowserRouter>

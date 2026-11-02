@@ -41,16 +41,10 @@ export const SemanticSearchPage: React.FC<SemanticSearchPageProps> = ({ onSelect
   useEffect(() => {
     if (id) {
       setActiveId(id);
+      setSearchResult(null);
+      setError(null);
       onSelectAnalysis(id);
-    } else {
-      api.listAnalyses().then((list) => {
-        const completed = list.find((a) => a.status === 'completed');
-        if (completed) {
-          setActiveId(completed.analysis_id);
-          navigate(`/search/${completed.analysis_id}`, { replace: true });
-        }
-      });
-    }
+    } else { setActiveId(''); setSearchResult(null); }
   }, [id]);
 
   const handleSearch = async (searchQuery: string = query) => {
@@ -255,7 +249,7 @@ export const SemanticSearchPage: React.FC<SemanticSearchPageProps> = ({ onSelect
                       {/* Keyframe Image */}
                       <div className="relative rounded-xl overflow-hidden aspect-video bg-black mb-3">
                         <img
-                          src={kf.image_url}
+                          src={new URL(kf.image_url, new URL(import.meta.env.VITE_API_URL || '/api', window.location.origin)).toString()}
                           alt={`Keyframe at ${kf.start_time}`}
                           className="w-full h-full object-cover"
                           onError={(e) => {
@@ -297,11 +291,13 @@ export const SemanticSearchPage: React.FC<SemanticSearchPageProps> = ({ onSelect
                             </span>
                           ))}
                         </div>
+                        {kf.track_ids.length > 0 && <div className="text-[10px] text-slate-400">Track IDs in frame: {kf.track_ids.map((trackId) => `#${trackId}`).join(', ')}</div>}
+                        {kf.related_event_ids.length > 0 && <div className="text-[10px] text-aqua">Nearby event: {kf.related_event_ids.join(', ')}</div>}
                       </div>
 
                       {/* Jump to video button */}
                       <button
-                        onClick={() => navigate(`/viewer/${activeId}`)}
+                        onClick={() => navigate(`/viewer/${kf.analysis_id}?t=${encodeURIComponent(kf.timestamp)}&result=${encodeURIComponent(kf.keyframe_id)}`)}
                         className="w-full py-2 rounded-xl bg-slate-800 hover:bg-primary text-white text-xs font-medium transition flex items-center justify-center gap-1.5"
                       >
                         <Play className="w-3.5 h-3.5 fill-white" />

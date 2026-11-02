@@ -94,8 +94,8 @@ export const AlertsPage: React.FC = () => {
       ) : (
         <div className="p-12 text-center rounded-2xl border border-dashed border-border space-y-2">
           <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
-          <h3 className="text-sm font-semibold text-white">No Security Breaches Recorded</h3>
-          <p className="text-xs text-slate-400">All surveillance zones operating within nominal parameters.</p>
+          <h3 className="text-sm font-semibold text-white">No Analysis Alerts Available</h3>
+          <p className="text-xs text-slate-400">Upload and analyze a video to generate event alerts for this temporary session.</p>
         </div>
       )}
     </div>

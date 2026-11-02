@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Play,
   Pause,
@@ -8,13 +8,12 @@ import {
   Volume2,
   VolumeX,
   Clock,
-  ShieldAlert,
   ArrowLeft,
   ListFilter,
   Download,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { AnalysisResult, EventRecord } from '../types';
+import { AnalysisResult, AnalysisStatusResponse, EventRecord } from '../types';
 
 interface VideoViewerPageProps {
   onSelectAnalysis: (id: string) => void;
@@ -23,9 +22,11 @@ interface VideoViewerPageProps {
 export const VideoViewerPage: React.FC<VideoViewerPageProps> = ({ onSelectAnalysis }) => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [jobStatus, setJobStatus] = useState<AnalysisStatusResponse | null>(null);
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -36,35 +37,74 @@ export const VideoViewerPage: React.FC<VideoViewerPageProps> = ({ onSelectAnalys
   const [mediaView, setMediaView] = useState<'annotated' | 'original'>('annotated');
   const [removingSession, setRemovingSession] = useState(false);
   const [removeError, setRemoveError] = useState('');
+  const [mediaError, setMediaError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [selectedResult, setSelectedResult] = useState<string | null>(null);
 
   useEffect(() => {
     if (id) {
       onSelectAnalysis(id);
       loadAnalysisData(id);
     } else {
-      // Pick first completed session if no id provided
-      api.listAnalyses().then((list) => {
-        const completed = list.find((a) => a.status === 'completed');
-        if (completed) {
-          navigate(`/viewer/${completed.analysis_id}`, { replace: true });
-        } else {
-          setLoading(false);
-        }
-      });
+      setAnalysis(null);
+      setEvents([]);
+      setLoading(false);
     }
   }, [id]);
+
+  useEffect(() => {
+    if (!id || !analysis || (analysis.status !== 'queued' && analysis.status !== 'processing')) return;
+    let mounted = true;
+    const poll = async () => {
+      try {
+        const status = await api.getAnalysisStatus(id);
+        if (!mounted) return;
+        setJobStatus(status);
+        if (status.status === 'completed') await loadAnalysisData(id);
+        else if (status.status === 'failed') {
+          setLoadError(status.error || 'Analysis failed. Temporary media was removed.');
+          setAnalysis((current) => current ? { ...current, status: 'failed', error: status.error } : current);
+        }
+      } catch {
+        if (mounted) {
+          setLoadError('Analysis session expired or backend is unavailable.');
+          setAnalysis((current) => current ? { ...current, status: 'failed' } : current);
+        }
+      }
+    };
+    const timer = window.setInterval(poll, 1500);
+    return () => { mounted = false; window.clearInterval(timer); };
+  }, [id, analysis?.status]);
+
+  useEffect(() => {
+    const timestampParam = searchParams.get('t');
+    setSelectedResult(searchParams.get('result'));
+    if (timestampParam === null) return;
+    const timestamp = Number(timestampParam);
+    if (!Number.isFinite(timestamp) || timestamp < 0) return;
+    const player = videoRef.current;
+    if (player && player.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      const target = Math.min(timestamp, Number.isFinite(player.duration) ? player.duration : timestamp);
+      player.currentTime = target;
+      setCurrentTime(target);
+      setMediaError('');
+      player.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [searchParams]);
 
   const loadAnalysisData = async (analysisId: string) => {
     try {
       setLoading(true);
-      const [resData, evts] = await Promise.all([
-        api.getAnalysis(analysisId),
-        api.getEvents(analysisId),
-      ]);
+      setAnalysis(null);
+      setEvents([]);
+      setLoadError('');
+      const resData = await api.getAnalysis(analysisId);
       setAnalysis(resData);
-      setEvents(evts);
+      setJobStatus(await api.getAnalysisStatus(analysisId));
+      setEvents(resData.status === 'completed' ? await api.getEvents(analysisId) : []);
     } catch (err) {
       console.error('Failed to load video evidence:', err);
+      setLoadError('This analysis session is unavailable or has expired. Upload the video again to create a new session.');
     } finally {
       setLoading(false);
     }
@@ -75,17 +115,22 @@ export const VideoViewerPage: React.FC<VideoViewerPageProps> = ({ onSelectAnalys
       if (isPlaying) {
         videoRef.current.pause();
       } else {
-        videoRef.current.play();
+        void videoRef.current.play().catch(() => setMediaError('Playback could not start. Use the video Play control to try again.'));
       }
-      setIsPlaying(!isPlaying);
     }
   };
 
   const jumpToSeconds = (seconds: number) => {
     if (videoRef.current) {
-      videoRef.current.currentTime = seconds;
-      videoRef.current.play();
-      setIsPlaying(true);
+      const player = videoRef.current;
+      const seek = () => {
+        const target = Math.min(Math.max(0, seconds), Number.isFinite(player.duration) ? player.duration : seconds);
+        player.currentTime = target;
+        setCurrentTime(target);
+      };
+      if (player.readyState >= HTMLMediaElement.HAVE_METADATA) seek();
+      else player.addEventListener('loadedmetadata', seek, { once: true });
+      void player.play().catch(() => setIsPlaying(false));
     }
   };
 
@@ -140,7 +185,7 @@ export const VideoViewerPage: React.FC<VideoViewerPageProps> = ({ onSelectAnalys
   if (!id || !analysis) {
     return (
       <div className="py-16 text-center space-y-4">
-        <h3 className="text-base font-semibold text-white">No Active Video Analysis Selected</h3>
+        <h3 className="text-base font-semibold text-white">{loadError || 'No Active Video Analysis Selected'}</h3>
         <p className="text-xs text-slate-400">
           Upload and process a surveillance clip to launch interactive video playback.
         </p>
@@ -150,6 +195,19 @@ export const VideoViewerPage: React.FC<VideoViewerPageProps> = ({ onSelectAnalys
         >
           Go to Video Ingestion
         </button>
+      </div>
+    );
+  }
+
+  if (analysis.status !== 'completed') {
+    const failed = analysis.status === 'failed' || jobStatus?.status === 'failed';
+    return (
+      <div className="glass-panel mx-auto max-w-2xl space-y-3 rounded-2xl border border-border p-8 text-center">
+        <h3 className="text-base font-semibold text-white">{failed ? 'Analysis failed' : 'Video analysis in progress'}</h3>
+        <p className="text-xs text-slate-400">{failed ? loadError || jobStatus?.error || 'Analysis failed and its temporary media was removed.' : jobStatus?.stage || 'Waiting for the backend processing status…'}</p>
+        {!failed && <div className="mx-auto h-2 max-w-md overflow-hidden rounded-full bg-slate-800"><div className="h-full bg-primary transition-all" style={{ width: `${Math.round((jobStatus?.progress ?? 0) * 100)}%` }} /></div>}
+        {!failed && <p className="text-xs font-mono text-aqua">{Math.round((jobStatus?.progress ?? 0) * 100)}%</p>}
+        {failed && <button onClick={() => navigate('/upload')} className="rounded-lg bg-primary px-4 py-2 text-xs text-white">Upload another video</button>}
       </div>
     );
   }
@@ -224,35 +282,65 @@ export const VideoViewerPage: React.FC<VideoViewerPageProps> = ({ onSelectAnalys
         <div className="lg:col-span-8 space-y-3">
           <div className="glass-panel p-2 rounded-2xl border border-border bg-black relative group">
             <video
-              key={mediaView}
+              key={`${id}-${mediaView}`}
               ref={videoRef}
               src={videoUrl}
+              preload="metadata"
               className="w-full rounded-xl aspect-video bg-black object-contain"
               controls
               onTimeUpdate={() => {
                 if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
               }}
               onLoadedMetadata={() => {
-                if (videoRef.current) setDuration(videoRef.current.duration);
+                if (videoRef.current) {
+                  setDuration(videoRef.current.duration);
+                  const timestampParam = searchParams.get('t');
+                  const timestamp = timestampParam === null ? Number.NaN : Number(timestampParam);
+                  if (Number.isFinite(timestamp) && timestamp >= 0) {
+                    const target = Math.min(timestamp, videoRef.current.duration || timestamp);
+                    videoRef.current.currentTime = target;
+                    setCurrentTime(target);
+                    videoRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }
+                }
+                setMediaError('');
               }}
+              onError={() => setMediaError('The backend could not provide a playable video for this session. The session may have expired or encoding failed.')}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
               onEnded={() => setIsPlaying(false)}
             />
+
+            {mediaError && <div role="alert" className="m-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">{mediaError}</div>}
+            {selectedResult && <div className="mx-2 mt-2 text-xs text-aqua">Search result selected at {formatTime(currentTime)}. Press Play to inspect the footage.</div>}
 
             {/* Custom Control Overlay */}
             <div className="p-3 bg-slate-900/90 rounded-xl mt-2 border border-border/80 flex flex-col gap-2">
               {/* Scrubbing bar */}
-              <input
-                type="range"
-                min="0"
-                max={duration || 100}
-                value={currentTime}
-                onChange={(e) => {
-                  const val = parseFloat(e.target.value);
-                  setCurrentTime(val);
-                  if (videoRef.current) videoRef.current.currentTime = val;
-                }}
-                className="w-full accent-primary h-1.5 bg-slate-800 rounded-lg cursor-pointer"
-              />
+              <div className="relative pt-2">
+                <input
+                  type="range"
+                  min="0"
+                  max={duration || 100}
+                  value={currentTime}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    setCurrentTime(val);
+                    if (videoRef.current) videoRef.current.currentTime = val;
+                  }}
+                  className="w-full accent-primary h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                />
+                {selectedResult !== null && duration > 0 && Number.isFinite(Number(searchParams.get('t'))) && (
+                  <button
+                    type="button"
+                    title={`Semantic search result at ${formatTime(Number(searchParams.get('t')))}`}
+                    aria-label={`Seek to semantic search result at ${formatTime(Number(searchParams.get('t')))}`}
+                    onClick={() => jumpToSeconds(Number(searchParams.get('t')))}
+                    className="absolute top-0 h-3 w-3 -translate-x-1/2 rounded-full border-2 border-slate-950 bg-aqua shadow"
+                    style={{ left: `${Math.min(100, Math.max(0, Number(searchParams.get('t')) / duration * 100))}%` }}
+                  />
+                )}
+              </div>
 
               <div className="flex items-center justify-between text-xs">
                 {/* Play, Pause, Reset */}

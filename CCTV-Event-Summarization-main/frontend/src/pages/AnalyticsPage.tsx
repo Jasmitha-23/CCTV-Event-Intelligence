@@ -42,22 +42,13 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ onSelectAnalysis }
       setActiveId(id);
       onSelectAnalysis(id);
       loadAnalytics(id);
-    } else {
-      api.listAnalyses().then((list) => {
-        const completed = list.find((a) => a.status === 'completed');
-        if (completed) {
-          setActiveId(completed.analysis_id);
-          navigate(`/analytics/${completed.analysis_id}`, { replace: true });
-        } else {
-          setLoading(false);
-        }
-      });
-    }
+    } else { setActiveId(''); setAnalytics(null); setLoading(false); }
   }, [id]);
 
   const loadAnalytics = async (analysisId: string) => {
     try {
       setLoading(true);
+      setAnalytics(null);
       const data = await api.getAnalytics(analysisId);
       setAnalytics(data);
     } catch (err) {

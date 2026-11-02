@@ -32,22 +32,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ onSelectAnalysis }) =>
       setActiveId(id);
       onSelectAnalysis(id);
       loadReport(id);
-    } else {
-      api.listAnalyses().then((list) => {
-        const completed = list.find((a) => a.status === 'completed');
-        if (completed) {
-          setActiveId(completed.analysis_id);
-          navigate(`/reports/${completed.analysis_id}`, { replace: true });
-        } else {
-          setLoading(false);
-        }
-      });
-    }
+    } else { setActiveId(''); setAnalysis(null); setEvents([]); setLoading(false); }
   }, [id]);
 
   const loadReport = async (analysisId: string) => {
     try {
       setLoading(true);
+      setAnalysis(null);
+      setEvents([]);
       const [res, evts] = await Promise.all([
         api.getAnalysis(analysisId),
         api.getEvents(analysisId),

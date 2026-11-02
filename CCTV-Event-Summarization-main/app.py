@@ -409,7 +409,7 @@ st.markdown(
     <div class='kicker'>SENTINEL · INTELLIGENT CCTV SURVEILLANCE & TEMPORAL RETRIEVAL</div>
     <h1>Make every frame<br>mean something.</h1>
     <p>Transform raw CCTV streams into verified activity signals, persistent trajectories, and natural-language evidence-linked keyframes your security team can act on immediately.</p>
-    <div class='signal'><span class='dot'></span> ACTIVE INTELLIGENCE ENGINE ONLINE</div>
+    <div class='signal'><span class='dot'></span> PRIVACY-FIRST VIDEO ANALYSIS WORKFLOW</div>
 </section>""",
     unsafe_allow_html=True,
 )

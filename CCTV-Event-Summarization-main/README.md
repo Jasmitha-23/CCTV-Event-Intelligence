@@ -1,7 +1,6 @@
 # SENTINEL
 
 SENTINEL analyzes CCTV footage in temporary sessions. The workflow is **upload → configure per-video regions → analyze → review events/search → end session**. The React application is the supported video workflow; the legacy Streamlit uploader is disabled.
-
 ## Privacy and session lifecycle
 
 The FastAPI backend creates one isolated directory per opaque session ID under the operating system temporary directory, or `SENTINEL_TEMP_DIR` when configured. Original video, preview frame, annotated video, event exports, keyframes, embeddings and vector index are written only under that directory. Job/session metadata is held in process memory and is not written to the old `sentinel_jobs.json`. The backend removes resources on an explicit session deletion, failed upload/analysis, TTL expiry (periodic janitor), and normal shutdown. Sessions expire after `SENTINEL_SESSION_TTL` seconds (default 3600). A crash can leave files behind until a later startup stale-directory sweep; cleanup is best effort. Filesystem deletion does not guarantee secure erasure from SSD wear-leveling, OS caches, backups, swap, or forensic recovery. Use an encrypted, access-controlled temp volume and short TTL for sensitive deployments.
